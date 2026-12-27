@@ -466,8 +466,8 @@ fn loads_parts_of_a_file() {
         _ => Reply::Data("0123456789".into()),
     });
     let segments = all_segments(&load(&server, "/list.m3u8"));
-    assert_eq!(segments[0].data, b"234");
-    assert_eq!(segments[1].data, b"5678");
+    assert_eq!(*segments[0].data, b"234");
+    assert_eq!(*segments[1].data, b"5678");
 }
 
 #[test]
@@ -669,4 +669,31 @@ fn gives_up_on_a_silent_server_in_time() {
     assert!(matches!(result, Next::Lost(_)), "{result:?}");
     let seconds = start.elapsed().as_secs_f64();
     assert!((1.9..4.0).contains(&seconds), "{seconds}");
+}
+
+#[test]
+fn a_short_rewind_downloads_nothing_again() {
+    let server = Server::start(|path, _| match path {
+        "/list.m3u8" => media(6),
+        path => Reply::Data(segment(path, 1000)),
+    });
+    let limits = Limits {
+        max_buffer_bytes: 6000, // Keeps three taken segments.
+        ..limits()
+    };
+    let loader = Loader::new(&server.url("/list.m3u8"), limits, 0.0).unwrap();
+    for index in 0..5 {
+        assert_eq!(next_segment(&loader).index, index);
+    }
+    wait_for("the last segment", || loader.buffered_until() == 24.0);
+    loader.seek(9.0);
+    assert_eq!(loader.buffered_until(), 24.0);
+    let rest: Vec<_> = all_segments(&loader).iter().map(|s| s.index).collect();
+    assert_eq!(rest, [2, 3, 4, 5]);
+    assert_eq!(server.segment_requests(), 6);
+
+    // That one is gone.
+    loader.seek(1.0);
+    assert_eq!(next_segment(&loader).index, 0);
+    assert!(server.segment_requests() > 6);
 }

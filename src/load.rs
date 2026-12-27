@@ -62,7 +62,7 @@ pub struct Limits {
 /// A finished download.
 #[derive(Clone, PartialEq)]
 pub struct LoadedSegment {
-    pub data: Vec<u8>,
+    pub data: Arc<Vec<u8>>,
     /// Its place in the playlist.
     pub index: usize,
     /// Seconds from the start of the video.
@@ -109,6 +109,8 @@ pub enum Next {
 pub struct Loader {
     shared: Arc<Shared>,
     patience: Duration,
+    /// How much of what the player took stays in memory.
+    keep_bytes: usize,
 }
 
 impl fmt::Debug for Loader {
@@ -123,6 +125,7 @@ impl Loader {
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 ready: VecDeque::new(),
+                taken: VecDeque::new(),
                 until: start,
                 duration: None,
                 dry_since: None,
@@ -139,6 +142,7 @@ impl Loader {
             changed: Condvar::new(),
         });
         let patience = limits.patience;
+        let keep_bytes = limits.max_buffer_bytes / 2;
         let mut worker = Worker {
             shared: shared.clone(),
             limits,
@@ -157,7 +161,11 @@ impl Loader {
             .name("video download".into())
             .spawn(move || worker.run())
             .map_err(|_| Error("The download thread could not start".into()))?;
-        Ok(Loader { shared, patience })
+        Ok(Loader {
+            shared,
+            patience,
+            keep_bytes,
+        })
     }
 
     /// Takes the next segment, and waits for it up to `timeout`.
@@ -169,6 +177,13 @@ impl Loader {
             .wait_timeout_while(state, timeout, |s| s.ready.is_empty() && s.finish.is_none())
             .unwrap_or_else(PoisonError::into_inner);
         if let Some(segment) = state.ready.pop_front() {
+            state.taken.push_back(segment.clone());
+            let mut bytes: usize = state.taken.iter().map(|s| s.data.len()).sum();
+            while bytes > self.keep_bytes
+                && let Some(oldest) = state.taken.pop_front()
+            {
+                bytes -= oldest.data.len();
+            }
             self.shared.changed.notify_all();
             return Next::Segment(segment);
         }
@@ -185,18 +200,28 @@ impl Loader {
         }
     }
 
-    /// Goes on from the segment that holds a time in seconds. If that one is finished, only the
-    /// segments before it are dropped. Else all are, and the download that is going on.
+    /// Goes on from the segment that holds a time in seconds. If that one is still here, nothing is
+    /// downloaded again. Else all segments are dropped, and the download that is going on.
     pub fn seek(&self, seconds: f64) {
         let mut state = self.shared.lock();
         let holds = |s: &LoadedSegment| s.start <= seconds && seconds < s.start + s.duration;
-        if let Some(index) = state.ready.iter().position(holds)
-            && !matches!(state.finish, Some(Next::Failed(_)))
-        {
-            state.ready.drain(..index);
-            self.shared.changed.notify_all();
-            return;
+        if !matches!(state.finish, Some(Next::Failed(_) | Next::Lost(_))) {
+            if let Some(index) = state.ready.iter().position(holds) {
+                let skipped: Vec<_> = state.ready.drain(..index).collect();
+                state.taken.extend(skipped);
+                self.shared.changed.notify_all();
+                return;
+            }
+            if let Some(index) = state.taken.iter().position(holds) {
+                let mut again = state.taken.split_off(index);
+                again.append(&mut state.ready);
+                state.ready = again;
+                state.dry_since = None;
+                self.shared.changed.notify_all();
+                return;
+            }
         }
+        state.taken.clear();
         let is_quick = state
             .last_seek
             .is_some_and(|time| time.elapsed() < QUICK_SEEK);
@@ -232,6 +257,7 @@ impl Drop for Loader {
         let mut state = self.shared.lock();
         state.closed = true;
         state.ready.clear();
+        state.taken.clear();
         state.agent.clone().shutdown();
         self.shared.changed.notify_all();
     }
@@ -270,6 +296,8 @@ struct Shared {
 
 struct State {
     ready: VecDeque<LoadedSegment>,
+    /// The last segments that the player took, right before the ready ones. For a short rewind.
+    taken: VecDeque<LoadedSegment>,
     until: f64,
     duration: Option<f64>,
     /// When the player first asked for a segment that wasn't there.
@@ -545,7 +573,7 @@ impl Worker {
                     state.dry_since = None;
                     state.trouble = None;
                     state.ready.push_back(LoadedSegment {
-                        data: download.data,
+                        data: Arc::new(download.data),
                         index,
                         start: segment.start,
                         duration: segment.duration,
