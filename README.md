@@ -1,5 +1,7 @@
 # rune-player
 
+**This crate now lives in [Birlinn](https://github.com/jtwebman/birlinn/tree/main/player). This copy no longer changes.**
+
 An HLS video player in Rust for [Rune](https://github.com/anomalyco/rune) apps on Android, down to Android 5.1 (Fire OS 5) on a 2016 Fire TV Stick.
 
 Android's own player skips on old TVs where the pieces of a stream meet. On a Fire OS 6 TV we measured about 0.4 seconds at some of them, and a full second when the quality changed. This player joins them without a gap.
