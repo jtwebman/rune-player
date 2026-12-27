@@ -20,4 +20,5 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 [target.'cfg(target_os = "android")'.dependencies]
 jni = { version = "0.21", default-features = false }
 libc = "0.2"
-rune = { path = "../rune-fire-tv/crates/rune", default-features = false, features = ["full-runtime"] }
+# Dev plus `rune::android::video_layer`, which upstream does not have yet.
+rune = { git = "https://github.com/jtwebman/rune", rev = "5f034b78f3f83314489a1fedcd218e41a72c55cf", default-features = false, features = ["full-runtime"] }

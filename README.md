@@ -19,7 +19,7 @@ Everything but `android` is plain Rust and is tested on a PC. Other platforms ne
 
 ## Use
 
-**It doesn't build on its own yet.** It needs an addition to Rune, `rune::android::video_layer`, that isn't public so far. `Cargo.toml` expects that version of Rune in `../rune-fire-tv`, for the tests on a PC too.
+It uses `rune::android::video_layer`, which is in [our Rune branch](https://github.com/jtwebman/rune/tree/fire-os-5) and not in Rune itself yet. Point your app's `rune` at the same revision as `Cargo.toml` here.
 
 The app sets `dev.rune.video_layer` in its manifest.
 
